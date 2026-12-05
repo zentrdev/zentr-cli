@@ -170,3 +170,82 @@ def test_no_node_has_helpful_error(monkeypatch, capsys):
 def test_help_and_version(capsys):
     assert main([]) == 0
     assert '--login' in capsys.readouterr().out
+
+
+def test_hosting_requires_session():
+    with client(lambda r: httpx.Response(200, json={'projects': []})) as c:
+        with pytest.raises(ZentrError, match='signed in'):
+            c.hosting_projects('')
+
+
+def test_hosting_bearer_and_project_resolution():
+    calls = []
+    def handler(r):
+        calls.append(r)
+        assert r.headers['Authorization'] == 'Bearer access'
+        return httpx.Response(200, json={'projects': [
+            {'id': 'a' * 43, 'name': 'Blog', 'slug': 'blog', 'hostname': 'blog.app.zentr.dev'},
+            {'id': 'b' * 43, 'name': 'Docs', 'slug': 'docs'}]})
+    with client(handler) as c:
+        assert c.hosting_project('access', 'blog')['name'] == 'Blog'
+        assert c.hosting_project('access', 'Docs')['id'] == 'b' * 43
+        with pytest.raises(ZentrError, match='not found'):
+            c.hosting_project('access', 'missing')
+    assert len(calls) == 3
+
+
+def test_hosting_upload_sends_zip_bytes_and_mode(tmp_path):
+    archive = tmp_path / 'site.zip'
+    archive.write_bytes(b'PK-content')
+    calls = []
+    def handler(r):
+        calls.append(r)
+        if r.url.path.endswith('/config'):
+            return httpx.Response(200, json={'uploadLimits': {'compressed': 1024}})
+        assert r.headers['Content-Type'] == 'application/zip'
+        assert r.headers['X-Upload-Mode'] == 'source'
+        assert r.content == b'PK-content'
+        return httpx.Response(200, json={'deployment': {'id': 'd' * 43}})
+    with client(handler) as c:
+        result = c.hosting_deploy('access', 'a' * 43, archive, source=True)
+    assert result['deployment']['id'] == 'd' * 43
+    assert calls[-1].url.path == '/api/hosting/projects/' + 'a' * 43 + '/upload'
+
+
+def test_hosting_upload_checks_suffix_and_limit(tmp_path):
+    not_zip = tmp_path / 'site.txt'
+    not_zip.write_bytes(b'PK')
+    with client(lambda r: pytest.fail('no request for a non-ZIP')) as c:
+        with pytest.raises(ZentrError, match='zip'):
+            c.hosting_deploy('access', 'a' * 43, not_zip)
+    archive = tmp_path / 'site.zip'
+    archive.write_bytes(b'PK123456')
+    def handler(r):
+        if r.url.path.endswith('/config'):
+            return httpx.Response(200, json={'uploadLimits': {'compressed': 4}})
+        pytest.fail('oversized upload must not start')
+    with client(handler) as c:
+        with pytest.raises(ZentrError, match='larger'):
+            c.hosting_deploy('access', 'a' * 43, archive)
+
+
+def test_hosting_api_errors_use_only_explicit_message():
+    def handler(r):
+        return httpx.Response(409, json={'error': 'Address already reserved.'})
+    with client(handler) as c:
+        with pytest.raises(ZentrError, match='Address already reserved.'):
+            c.hosting_create('access', 'Blog', 'blog')
+    with client(lambda r: httpx.Response(500, text='secret-token')) as c:
+        with pytest.raises(ZentrError) as caught:
+            c.hosting_create('access', 'Blog', 'blog')
+        assert 'secret-token' not in str(caught.value)
+
+
+def test_hosting_noninteractive_list(monkeypatch, capsys):
+    monkeypatch.setattr('zentr_cli.tui.sys.stdin.isatty', lambda: False)
+    monkeypatch.setattr('zentr_cli.cli.auth.access_token', lambda: 'access')
+    monkeypatch.setattr('zentr_cli.cli.Client.hosting_projects', lambda self, token: [
+        {'id': 'a' * 43, 'name': 'Blog', 'slug': 'blog', 'hostname': 'blog.app.zentr.dev'}])
+    assert main(['hosting']) == 0
+    output = capsys.readouterr().out
+    assert 'PROJECT' in output and 'blog.app.zentr.dev' in output and 'draft' in output

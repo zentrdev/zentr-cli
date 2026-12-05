@@ -1,5 +1,6 @@
 """Command-line entry point."""
 import argparse
+from datetime import datetime, timezone
 import json
 import math
 import os
@@ -24,6 +25,41 @@ def emit(value, as_json=False):
         print(json.dumps(value, ensure_ascii=True, indent=2))
     else:
         print(clean(value))
+
+
+def size_label(value):
+    try:
+        amount = float(value)
+    except (TypeError, ValueError):
+        return '?'
+    for unit in ('B', 'KiB', 'MiB', 'GiB', 'TiB'):
+        if amount < 1024 or unit == 'TiB':
+            return f'{amount:.0f} {unit}' if unit == 'B' else f'{amount:.1f} {unit}'
+        amount /= 1024
+
+
+def when(value):
+    try:
+        return datetime.fromtimestamp(float(value), timezone.utc).strftime('%Y-%m-%d %H:%M')
+    except (TypeError, ValueError, OSError, OverflowError):
+        return '?'
+
+
+def slugify(value):
+    cleaned = '-'.join(part for part in
+                       ''.join(c.lower() if c.isalnum() else '-' for c in str(value)).split('-')
+                       if part)
+    return cleaned[:63].strip('-') or 'site'
+
+
+def hosting_state(project):
+    if project.get('status') == 'suspended':
+        return 'paused'
+    if project.get('publicUrl'):
+        return 'live'
+    if project.get('activeDeploymentId'):
+        return 'HTTPS pending'
+    return 'draft'
 
 
 def table(rows):
@@ -86,6 +122,37 @@ def parser():
     run.add_argument('--to', help='Conversion ID from convert formats')
     run.add_argument('-o', '--output', help='New destination file; never overwritten')
     run.add_argument('--options', default='{}', help='Converter options as a JSON object')
+
+    hosting = sub.add_parser('hosting', help='Zentr Hosting: websites, ZIP releases and usage')
+    hosting.set_defaults(group_parser=hosting)
+    hg = hosting.add_subparsers(dest='hosting_command')
+    hg.add_parser('list', help='List your website projects')
+    create = hg.add_parser('create', help='Create a static website project')
+    create.add_argument('name', nargs='?')
+    create.add_argument('--slug', help='Address prefix, as in my-site.app.zentr.dev')
+    create.add_argument('--framework', default='html', choices=('html', 'vite', 'react', 'vue', 'svelte', 'astro'))
+    create.add_argument('--build-command', default='', help='Build command for source projects')
+    create.add_argument('--output-directory', default='dist', help='Built website directory')
+    deploy = hg.add_parser('deploy', help='Upload a ZIP and create a release')
+    deploy.add_argument('project', nargs='?')
+    deploy.add_argument('archive', nargs='?', help='ZIP containing index.html at its root')
+    deploy.add_argument('--source', action='store_true', help='Build the ZIP with the isolated npm builder')
+    releases = hg.add_parser('deployments', help='Release history for a project')
+    releases.add_argument('project', nargs='?')
+    logs = hg.add_parser('logs', help='Show a release log')
+    logs.add_argument('deployment', nargs='?')
+    logs.add_argument('--severity', choices=('', 'info', 'error'), default='')
+    logs.add_argument('--search', default='')
+    rollback = hg.add_parser('rollback', help='Restore an earlier live release')
+    rollback.add_argument('deployment', nargs='?')
+    for command_name, help_text in (('pause', 'Pause delivery'), ('resume', 'Resume delivery'),
+                                    ('open', 'Open a website')):
+        command = hg.add_parser(command_name, help=help_text)
+        command.add_argument('project', nargs='?')
+    delete = hg.add_parser('delete', help='Delete a project (requires its exact address)')
+    delete.add_argument('project', nargs='?')
+    delete.add_argument('--confirm', help='Project address, required to delete')
+    hg.add_parser('usage', help='Account bandwidth and request usage')
     return p
 
 
@@ -123,6 +190,7 @@ def main(argv=None, *, interactive=True):
             return launch(runner, timeout=args.timeout)
         empty_group = ((args.command == 'auth' and not args.auth_command)
                        or (args.command == 'convert' and not args.convert_command)
+                       or (args.command == 'hosting' and not args.hosting_command)
                        or (args.command == 'drop' and not args.args and not args.drop_help))
         section = {'auth': 'account'}.get(args.command, args.command)
         browse_menu = ((args.command == 'status' and not args.service)
@@ -131,7 +199,9 @@ def main(argv=None, *, interactive=True):
         if can_prompt and (empty_group or browse_menu):
             from .tui import launch
             return launch(runner, timeout=args.timeout, section=section)
-        if empty_group:
+        if args.command == 'hosting' and not args.hosting_command:
+            args.hosting_command = 'list'
+        elif empty_group:
             args.group_parser.print_help()
             return 0
         if args.command == 'open' and not args.service:
@@ -174,6 +244,49 @@ def main(argv=None, *, interactive=True):
                         return 0
                     args.args.extend(['-o', destination])
             return run_drop(['help'] if args.drop_help else args.args)
+        if args.command == 'hosting':
+            action = args.hosting_command or 'list'
+            from .tui import ask
+            if action == 'create':
+                if not args.name:
+                    if not can_prompt:
+                        p.error('hosting create requires a project name')
+                    args.name = ask('Hosting / new project', 'Project name:')
+                    if args.name is None:
+                        return 0
+                if not args.slug:
+                    args.slug = slugify(args.name)
+                    if can_prompt:
+                        value = ask('Hosting / address', f'Address prefix (default {args.slug}):')
+                        if value is None:
+                            return 0
+                        if value.strip():
+                            args.slug = value.strip()
+            if action == 'deploy':
+                if not args.project:
+                    if not can_prompt:
+                        p.error('hosting deploy requires a project and a ZIP')
+                    args.project = ask('Hosting / deploy', 'Project name or address:')
+                    if args.project is None:
+                        return 0
+                if not args.archive:
+                    if not can_prompt:
+                        p.error('hosting deploy requires a ZIP archive')
+                    args.archive = ask('Hosting / deploy', 'Website ZIP (Tab completes paths):', path=True)
+                    if args.archive is None:
+                        return 0
+            if action in ('deployments', 'pause', 'resume', 'open', 'delete') and not args.project:
+                if not can_prompt:
+                    p.error(f'hosting {action} requires a project')
+                args.project = ask(f'Hosting / {action}', 'Project name or address:')
+                if args.project is None:
+                    return 0
+            if action in ('logs', 'rollback') and not args.deployment:
+                if not can_prompt:
+                    p.error(f'hosting {action} requires a release ID')
+                args.deployment = ask(f'Hosting / {action}', 'Release ID (run zentr hosting deployments <project>):')
+                if args.deployment is None:
+                    return 0
         with Client(timeout=args.timeout) as client:
             action = getattr(args, 'auth_command', None)
             if args.login or action == 'login':
@@ -231,6 +344,124 @@ def main(argv=None, *, interactive=True):
                     if not isinstance(options, dict):
                         raise ZentrError('--options must be a JSON object.')
                     emit(client.convert(args.input, args.to, args.output, options), args.json)
+            elif args.command == 'hosting':
+                token = auth.access_token()
+                action = args.hosting_command or 'list'
+                if action == 'list':
+                    projects = client.hosting_projects(token)
+                    if args.json:
+                        emit(projects, True)
+                    elif not projects:
+                        emit('No Hosting projects yet. Create one with zentr hosting create <name>.')
+                    else:
+                        table([['PROJECT', 'ADDRESS', 'STATE', 'SOURCE']] + [
+                            [p.get('name', '?'), p.get('hostname') or f"{p.get('slug', '?')}.app.zentr.dev",
+                             hosting_state(p), 'GitHub' if p.get('sourceType') == 'github' else 'ZIP']
+                            for p in projects])
+                elif action == 'create':
+                    project = client.hosting_create(token, args.name, args.slug,
+                                                    framework=args.framework,
+                                                    build_command=args.build_command,
+                                                    output_directory=args.output_directory)
+                    if args.json:
+                        emit(project, True)
+                    else:
+                        address = project.get('hostname') or args.slug + '.app.zentr.dev'
+                        emit(f"Created {project.get('name', args.name)} · https://{address}")
+                        emit('Upload a ZIP with: zentr hosting deploy '
+                             + str(project.get('slug') or args.slug) + ' site.zip')
+                elif action == 'deploy':
+                    project = client.hosting_project(token, args.project)
+                    result = client.hosting_deploy(token, project['id'], args.archive, source=args.source)
+                    if args.json:
+                        emit(result, True)
+                    else:
+                        release = result.get('deploymentId') if isinstance(result, dict) else None
+                        deployment = result.get('deployment') if isinstance(result, dict) else None
+                        if not release and isinstance(deployment, dict):
+                            release = deployment.get('id')
+                        if release:
+                            emit(f"Release {str(release)[:8]} queued for {project.get('name', args.project)}.")
+                        else:
+                            emit(f"Upload accepted for {project.get('name', args.project)}.")
+                        emit('Follow it with: zentr hosting deployments '
+                             + str(project.get('slug') or args.project))
+                elif action == 'deployments':
+                    project = client.hosting_project(token, args.project)
+                    rows = client.hosting_deployments(token, project['id'])
+                    if args.json:
+                        emit(rows, True)
+                    elif not rows:
+                        emit('No releases yet. Upload one with zentr hosting deploy.')
+                    else:
+                        table([['RELEASE', 'STATE', 'CREATED (UTC)', 'SOURCE', 'FILES']] + [
+                            [str(row.get('id', ''))[:8],
+                             'active' if row.get('active') else str(row.get('status', '?')),
+                             when(row.get('createdAt')),
+                             'GitHub' if row.get('sourceType') == 'github' else 'ZIP',
+                             str(row.get('fileCount', '?'))] for row in rows])
+                elif action == 'logs':
+                    rows = client.hosting_logs(token, args.deployment, args.severity, args.search)
+                    if args.json:
+                        emit(rows, True)
+                    elif not rows:
+                        emit('No matching log messages.')
+                    else:
+                        for row in rows:
+                            stage = clean(row.get('stage', '?'))[:12]
+                            emit(f"{when(row.get('timestamp'))}  {stage:<12}  {clean(row.get('message', ''))}")
+                elif action == 'rollback':
+                    result = client.hosting_rollback(token, args.deployment)
+                    if args.json:
+                        emit(result, True)
+                    else:
+                        emit('Restore queued. The current website stays live until the release is ready.')
+                elif action in ('pause', 'resume'):
+                    project = client.hosting_project(token, args.project)
+                    result = client.hosting_pause(token, project['id'], paused=action == 'pause')
+                    if args.json:
+                        emit(result, True)
+                    else:
+                        emit(('Paused ' if action == 'pause' else 'Resumed ')
+                             + str(project.get('name', args.project)) + '.')
+                elif action == 'delete':
+                    project = client.hosting_project(token, args.project)
+                    if not args.confirm:
+                        if not can_prompt:
+                            p.error('hosting delete requires --confirm <project address>')
+                        args.confirm = ask('Hosting / delete',
+                                           f'Type {project.get("slug")} to confirm deletion:')
+                        if args.confirm is None:
+                            return 0
+                    if args.confirm != project.get('slug'):
+                        raise ZentrError('Deletion confirmation must match the project address exactly.')
+                    result = client.hosting_delete(token, project['id'], args.confirm)
+                    if args.json:
+                        emit(result, True)
+                    else:
+                        emit(f"Deleted {project.get('name', args.project)}. Its address is held for 30 days.")
+                elif action == 'open':
+                    project = client.hosting_project(token, args.project)
+                    url = project.get('publicUrl')
+                    if not isinstance(url, str):
+                        url = 'https://hosting.zentr.dev/hosting/projects/' + project['id']
+                    if not webbrowser.open(url):
+                        raise ZentrError(f'Could not open a browser. Open {url}')
+                    emit({'url': url} if args.json else url, args.json)
+                elif action == 'usage':
+                    usage = client.hosting_usage(token)
+                    limits = usage.get('limits') if isinstance(usage.get('limits'), dict) else {}
+                    if args.json:
+                        emit(usage, True)
+                    else:
+                        emit(f"Bandwidth: {size_label(usage.get('bandwidthBytes'))} of "
+                             f"{size_label(limits.get('bandwidthBytes'))} this month")
+                        emit(f"Requests:  {int(usage.get('requests') or 0):,} of "
+                             f"{int(limits.get('requests') or 0):,} this month")
+                        if limits.get('promotionalBytes'):
+                            emit(f"Includes a {size_label(limits['promotionalBytes'])} custom-domain promotion.")
+                else:
+                    p.error('Unknown hosting command. Run zentr hosting --help.')
             else:
                 p.print_help()
         return 0

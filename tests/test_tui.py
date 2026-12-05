@@ -52,6 +52,29 @@ def test_convert_and_account_dispatch(monkeypatch):
     assert calls[1][2:] == ['auth', 'login']
 
 
+def test_hosting_deploy_flow(monkeypatch):
+    interactive(monkeypatch)
+    choices = iter(['hosting', 'deploy', 'quit'])
+    inputs = iter(['blog', '/tmp/site.zip'])
+    calls = []
+    monkeypatch.setattr(tui, 'choose', lambda *a, **k: next(choices))
+    monkeypatch.setattr(tui, 'ask', lambda *a, **k: next(inputs))
+    monkeypatch.setattr(tui, 'perform', lambda run, args: calls.append(args))
+    assert tui.launch(lambda _: 0) == 0
+    assert calls == [['--timeout', '60', 'hosting', 'deploy', 'blog', '/tmp/site.zip']]
+
+
+def test_hosting_list_and_usage_dispatch(monkeypatch):
+    interactive(monkeypatch)
+    choices = iter(['hosting', 'list', 'hosting', 'usage', 'quit'])
+    calls = []
+    monkeypatch.setattr(tui, 'choose', lambda *a, **k: next(choices))
+    monkeypatch.setattr(tui, 'perform', lambda run, args: calls.append(args))
+    assert tui.launch(lambda _: 0) == 0
+    assert calls == [['--timeout', '60', 'hosting', 'list'],
+                     ['--timeout', '60', 'hosting', 'usage']]
+
+
 def test_menu_cancel_does_not_run_commands(monkeypatch):
     interactive(monkeypatch)
     monkeypatch.setattr(tui, 'choose', lambda *a, **k: None)
@@ -69,7 +92,7 @@ def test_bare_noninteractive_prints_command_list(monkeypatch, capsys, stdin_tty,
     assert tui.BANNER not in output
 
 
-@pytest.mark.parametrize('command,section', [('drop', 'drop'), ('convert', 'convert'), ('auth', 'account'), ('status', 'status'), ('services', 'services'), ('docs', 'docs')])
+@pytest.mark.parametrize('command,section', [('drop', 'drop'), ('convert', 'convert'), ('hosting', 'hosting'), ('auth', 'account'), ('status', 'status'), ('services', 'services'), ('docs', 'docs')])
 def test_each_group_is_interactive(monkeypatch, command, section):
     interactive(monkeypatch)
     calls = []

@@ -1,7 +1,8 @@
 # Zentr CLI
 
 A local, installable Python CLI for zentr.dev: browser sign-in, service discovery,
-live status, conversion, and the existing encrypted Drop CLI bundled as `zentr drop`.
+live status, static website hosting, conversion, and the existing encrypted Drop CLI
+bundled as `zentr drop`.
 
 ## Install for testing
 
@@ -29,6 +30,7 @@ or enter a command group directly:
 ```sh
 zentr drop       # Sharing menu
 zentr convert    # Conversion menu
+zentr hosting    # Website list, deploy, releases, usage
 zentr auth       # Account menu
 zentr services   # Browse, search, or open services
 zentr status     # All services or one service
@@ -36,13 +38,14 @@ zentr docs       # Documentation home or a project
 zentr open       # Prompts for a service name
 zentr drop upload  # Prompts for a file
 zentr convert file recording.wav  # Prompts for format and output
+zentr hosting deploy             # Prompts for project and ZIP
 ```
 
 Incomplete commands ask only for missing required values. Fully specified commands
 run directly. `zentr ui` and `zentr tui` explicitly open the home interface.
 The black-and-purple menu includes a spaced Zentr wordmark, service status, service
-browsing, account controls, Drop uploads/downloads/text/shortening, and conversion
-prompts. Use arrow keys and Enter to open an item, Escape to go back, and Ctrl-C
+browsing, account controls, Hosting websites and releases, Drop
+uploads/downloads/text/shortening, and conversion prompts. Use arrow keys and Enter to open an item, Escape to go back, and Ctrl-C
 to dismiss a dialog. Tab moves through menu rows. Path prompts support Tab completion;
 enter paths and URLs directly, without shell quotes. Output remains visible in your
 terminal; press Enter after a command to return to the menu.
@@ -160,6 +163,43 @@ as a JSON object, and supported options depend on that converter. Output paths
 must be new files. Failed transfers remove their partial output. Input and output
 are streamed, and server upload limits/rate limits still apply.
 
+## Hosting
+
+`zentr hosting` works with the same private account API as
+[hosting.zentr.dev](https://hosting.zentr.dev). Run `zentr --login` first.
+
+```sh
+zentr hosting                                    # List projects and their state
+zentr hosting create "Portfolio" --slug portfolio
+zentr hosting create Shop --slug shop --framework astro --build-command "npm run build"
+zentr hosting deploy portfolio dist.zip
+zentr hosting deploy shop source.zip --source    # Isolated npm builder
+zentr hosting deployments portfolio
+zentr hosting logs RELEASE --severity error --search install
+zentr hosting rollback RELEASE                   # Restore an earlier live release
+zentr hosting pause portfolio
+zentr hosting resume portfolio
+zentr hosting open portfolio
+zentr hosting delete portfolio --confirm portfolio
+zentr hosting usage
+zentr --json hosting deployments portfolio
+```
+
+A project can be named by its display name, its address prefix, or its ID. Ambiguous
+names are refused; use the address instead. The parser defaults to `html`; the other
+framework labels (`vite`, `react`, `vue`, `svelte`, `astro`) are stored with the
+project for the Hosting interface.
+
+`deploy` reads the ZIP path locally, checks the `.zip` extension, asks Hosting for the
+current compressed limit, and uploads the archive as-is with `X-Upload-Mode: prebuilt`
+(or `source` with `--source`). The archive must contain `index.html` at its root.
+Uploading creates a release; an active website keeps serving until the new release is
+live, and a failed release does not replace it. `delete` needs `--confirm` with the
+exact project address; interactively it asks for it.
+
+Service error messages are shown only when the API returns its JSON `error` field;
+raw response bodies and URLs are never printed.
+
 ## Scripting and errors
 
 Place global options before the subcommand: `zentr --json services`.
@@ -177,8 +217,8 @@ node --test tests/drop.test.mjs
 python -m build
 ```
 
-Tests cover registry decoding, unsafe URLs, response limits, conversion multipart
-requests, no-overwrite behavior, failed-download cleanup, OAuth state/Host checks,
+Tests cover registry decoding, unsafe URLs, response limits, Hosting bearer requests
+and upload limits, conversion multipart requests, no-overwrite behavior, failed-download cleanup, OAuth state/Host checks,
 one-time callbacks, PKCE exchange, signatures and identity claims, session expiry,
 and bundled Drop cryptography. Loopback tests require permission to bind localhost.
 Live smoke checks additionally exercised registry/status/discovery, registered-client

@@ -17,7 +17,7 @@
 
 ## Why I built it
 
-I wanted to send someone a file, check whether one of my services was down, or convert a recording without opening three browser tabs. That’s what `zentr` is for. When I don’t remember a command, I run `zentr` and pick from the menu. When I do, I type it directly.
+I wanted to send someone a file, check whether one of my services was down, ship a website update, or convert a recording without opening three browser tabs. That’s what `zentr` is for. When I don’t remember a command, I run `zentr` and pick from the menu. When I do, I type it directly.
 
 ```text
 ● ● ●                                      zentr / terminal
@@ -29,6 +29,7 @@ ARROWS TO MOVE · ENTER TO OPEN
   EXPLORE    Browse Zentr services
   DROP       Encrypted file sharing
   CONVERT    Convert a file
+  HOSTING    Websites and releases
   ACCOUNT    Browser sign-in
   DOCS       Project documentation
   QUIT       Return to shell
@@ -43,14 +44,14 @@ I publish the CLI on [GitHub Releases](https://github.com/zentrdev/zentr-cli/rel
 With **uv**:
 
 ```sh
-uv tool install 'git+https://github.com/zentrdev/zentr-cli.git@v0.4.0'
+uv tool install 'git+https://github.com/zentrdev/zentr-cli.git@v0.5.0'
 zentr
 ```
 
 With **pipx**:
 
 ```sh
-pipx install 'git+https://github.com/zentrdev/zentr-cli.git@v0.4.0'
+pipx install 'git+https://github.com/zentrdev/zentr-cli.git@v0.5.0'
 zentr
 ```
 
@@ -106,12 +107,34 @@ I kept the shell behavior predictable: fully specified commands run immediately.
 | Find a service or open its website | `zentr services` · `zentr open tools` |
 | Check a specific service | `zentr status convert` |
 | Read a project’s docs | `zentr docs drop` |
+| Create a website project | `zentr hosting create "Portfolio" --slug portfolio` |
+| Deploy a website ZIP | `zentr hosting deploy portfolio site.zip` |
+| List releases or read a log | `zentr hosting deployments portfolio` · `zentr hosting logs RELEASE` |
+| Check hosting usage | `zentr hosting usage` |
 | Share several files | `zentr drop upload photo.png notes.pdf` |
 | Download an encrypted file | `zentr drop get 'https://drop.zentr.dev/f/CODE5#KEY' -o downloads` |
 | Check a drop or shorten a URL | `zentr drop status CODE5` · `zentr drop shorten 'https://example.com'` |
 | See all options | `zentr --help` |
 
 I put global options before the command, as in `zentr --timeout 300 convert file photo.heic --to heic-jpeg -o photo.jpg`. The bundled Drop commands keep their own output and timeout behavior.
+
+## Hosting
+
+`zentr hosting` manages the static websites on [hosting.zentr.dev](https://hosting.zentr.dev) without leaving the shell:
+
+```sh
+zentr hosting                                   # list projects
+zentr hosting create "Portfolio" --slug portfolio
+zentr hosting deploy portfolio site.zip
+zentr hosting deployments portfolio
+zentr hosting logs RELEASE --severity error
+zentr hosting rollback RELEASE
+zentr hosting usage
+```
+
+Uploads are prebuilt ZIPs with `index.html` at the root. Add `--source` to build a locked source project in Hosting’s isolated npm builder instead. The CLI checks the service’s current 8 MiB ZIP limit before uploading. `pause`, `resume`, `open`, and `delete --confirm <address>` manage the project itself.
+
+Hosting uses your existing Zentr CLI sign-in. Run `zentr --login` first; a rejected or expired session produces a plain error instead of a partial upload.
 
 ## What happens to my data?
 
@@ -137,6 +160,13 @@ Sessions currently last about 15 minutes. `zentr --logout` removes the local CLI
 <summary><strong>Convert: where I send the file</strong></summary>
 
 I send the input file to Zentr Convert for server-side conversion. The destination must be a new file. If a transfer fails, the CLI removes the partial output. Check `zentr convert formats` before picking a conversion ID.
+
+</details>
+
+<details>
+<summary><strong>Hosting: what I upload</strong></summary>
+
+The ZIP is sent to `hosting.zentr.dev` over HTTPS for the project I name. The CLI reads projects, release history, logs, and usage from the same private account API as the Hosting website. It uploads only when I run `deploy`; it never downloads a released website.
 
 </details>
 

@@ -34,6 +34,7 @@ MENU = [
     ('services', 'EXPLORE   Browse Zentr services'),
     ('drop', 'DROP      Encrypted file sharing'),
     ('convert', 'CONVERT   Convert a file'),
+    ('hosting', 'HOSTING   Websites and releases'),
     ('account', 'ACCOUNT   Browser sign-in'),
     ('docs', 'DOCS      Project documentation'),
     ('quit', 'QUIT      Return to shell'),
@@ -104,7 +105,8 @@ def choose(title, description, values, home=False):
             name = (name.ljust(10) if desc and width >= 22 else name)[:max(0, width-2)]
             space = max(0, width - 2 - len(name))
             short = {'status': 'Health & uptime', 'services': 'Find services', 'drop': 'File sharing',
-                     'convert': 'File conversion', 'account': 'Sign in', 'docs': 'Project guides', 'quit': 'Exit'}
+                     'convert': 'File conversion', 'hosting': 'Web hosting', 'account': 'Sign in',
+                     'docs': 'Project guides', 'quit': 'Exit'}
             detail = desc if len(desc) <= space else short.get(value, '')
             if len(detail) > space or width < 22:
                 detail = ''
@@ -245,6 +247,31 @@ def launch(run, timeout=60, section=None):
                     output = ask('Convert / output', 'New output file path (existing files are never overwritten):', path=True)
                     if output:
                         execute(['convert', 'file', source, '--to', conversion, '-o', output])
+            elif action == 'hosting':
+                selected = choose('Hosting', 'Static websites, ZIP releases and account usage.', [
+                    ('list', 'List your websites'), ('deploy', 'Upload and deploy a ZIP'),
+                    ('deployments', 'Release history'), ('usage', 'Account usage'),
+                    ('open', 'Open a website')])
+                if selected is None and section:
+                    return 0
+                if selected == 'list':
+                    execute(['hosting', 'list'])
+                elif selected == 'deploy':
+                    project = ask('Hosting / deploy', 'Project name or address:')
+                    if project:
+                        archive = ask('Hosting / deploy', 'Website ZIP (Tab completes paths):', path=True)
+                        if archive:
+                            execute(['hosting', 'deploy', project, archive])
+                elif selected == 'deployments':
+                    project = ask('Hosting / releases', 'Project name or address:')
+                    if project:
+                        execute(['hosting', 'deployments', project])
+                elif selected == 'usage':
+                    execute(['hosting', 'usage'])
+                elif selected == 'open':
+                    project = ask('Hosting / open', 'Project name or address:')
+                    if project:
+                        execute(['hosting', 'open', project])
             elif action == 'drop':
                 selected = choose('Drop', 'Encrypted, anonymous temporary sharing. Keep the full link private.', [
                     ('upload', 'Upload files'), ('text', 'Share text'), ('get', 'Download a drop'),
